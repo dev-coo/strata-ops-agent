@@ -1,0 +1,14 @@
+.env
+node_modules/
+.DS_Store
+*.csv
+*.xlsx
+*.xls
+.strata-state.json
+**/.strata-state.json
+*.log
+**/dump-*.md
+practice-data/
+.omc/
+**/.omc/
+*.run
