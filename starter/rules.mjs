@@ -252,7 +252,11 @@ function readExposure(doc, idx, startYear) {
 }
 
 // 서류 하나 → 기록 배열. 오류가 나면 그 서류만 건너뛴다
+// 팀마다 적는 법이 달라도 같은 기록이 나오게 본문 표기를 맞춘다(줄바꿈·전각 콜론·₩ 앞붙임·겹친 공백·콜론 앞 공백)
+const normBody = (b) => `${b ?? ""}`.replace(/\r\n?/g, "\n").replace(/：/g, ":").replace(/₩\s*([\d,]+)/g, "$1원").replace(/[ \t]{2,}/g, " ").replace(/[ \t]+:/g, ":").replace(/(\d):[ \t]+(\d)/g, "$1:$2");
+
 export function readDoc(doc, ctx) {
+  doc = { ...doc, body: normBody(doc.body) };
   try {
     const subj = `${doc.subject ?? ""}`;
     const body = `${doc.body ?? ""}`;
