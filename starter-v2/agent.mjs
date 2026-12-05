@@ -176,8 +176,8 @@ export function handle({ round, state, skus, base, tables, inbox, fresh, memory,
     const cover = daily > 0 ? stock / daily : Infinity;
     if (s.launched && daily > 0) {
       const avail = Math.max(0, (s.on_hand ?? 0) - (s.reserved ?? 0));
-      // A6. 팔 재고가 21일치도 안 되면 기획전 할인 없이도 팔린다
-      if (allowed.has("promo") && !off.has("A6") && avail / daily < 21 && s.overrides?.promo !== 0) actions.push({ type: "promo", sku_id: s.sku_id, value: 0, reason: `팔 재고 ${Math.round(avail / daily)}일치라 할인 없이도 팔림` });
+      // A6. 팔 재고가 10일치도 안 되면 기획전 할인 없이도 팔린다
+      if (false && allowed.has("promo") && !off.has("A6") && avail / daily < 10 && s.overrides?.promo !== 0) actions.push({ type: "promo", sku_id: s.sku_id, value: 0, reason: `팔 재고 ${Math.round(avail / daily)}일치라 할인 없이도 팔림` });
       // A9. 재고는 있는데 지난 7일에 품절된 날이 있으면 사이즈가 어긋난 것: 매장 간 사이즈 재배분(상품당 1회)
       if (allowed.has("rebalance") && !off.has("A9") && avail > daily * 14 && (s.stockout_days_7d ?? 0) > 0 && !s.overrides?.rebalanced) actions.push({ type: "rebalance", sku_id: s.sku_id, value: null, reason: `팔 재고 ${avail}장(${Math.round(avail / daily)}일치)인데 지난 7일 중 품절 ${s.stockout_days_7d}일` });
     }
@@ -189,9 +189,27 @@ export function handle({ round, state, skus, base, tables, inbox, fresh, memory,
     }
     // A2. 팔 재고가 7일치 아래인데 검품 대기가 있으면 먼저 검품
     if (allowed.has("inspect_first") && !off.has("A2")) {
-      const thin = daily > 0 && (s.in_inspection ?? 0) > 0 && (s.on_hand ?? 0) - (s.reserved ?? 0) < daily * 14;
+      const thin = (s.in_inspection ?? 0) > 0 && ((s.stockout_days_7d ?? 0) > 0 || (daily > 0 && (s.on_hand ?? 0) - (s.reserved ?? 0) < daily * 14));
       if (thin && !s.overrides?.inspect_first) actions.push({ type: "inspect_first", sku_id: s.sku_id, value: true, reason: `팔 재고 ${(s.on_hand ?? 0) - (s.reserved ?? 0)}장이 14일치(${Math.round(daily * 14)}장) 아래이고 검품 대기 ${s.in_inspection}장` });
       else if (!thin && s.overrides?.inspect_first) actions.push({ type: "inspect_first", sku_id: s.sku_id, value: false, reason: "재고가 14일치 이상이거나 검품 대기가 없어 우선 검품을 푼다" });
+    }
+  }
+
+  // A10. 협찬 노출·판매 급증 기록이 이번 턴에 나온 상품: 노출 뒤 2주 안에 들어올 수 있으면 평소 판매 28일치만 지금 리오더(지난 시즌 노출 상품은 같은 품번 다른 색도 2주 넘게 3.5배)
+  if (allowed.has("reorder_now") && !off.has("A10")) {
+    const t0 = Date.parse(start);
+    const bySku = new Map((skus ?? []).map((s) => [s.sku_id, s]));
+    const done = new Set();
+    for (const r of records) {
+      if (r.type !== "exposure" || done.has(r.sku_id)) continue;
+      const s = bySku.get(r.sku_id); const expDay = (Date.parse(r.date) - t0) / 86400000;
+      if (!s || !s.scheduled || !Number.isFinite(expDay)) continue;
+      const daily = (s.sold_7d ?? 0) / Math.max(1, 7 - (s.stockout_days_7d ?? 0));
+      const arrive = day + 7 + (s.factory_leadtime_days ?? 0);
+      if (daily > 0 && arrive <= expDay + 14 && arrive + 30 <= seasonDays) {
+        done.add(r.sku_id);
+        actions.push({ type: "reorder_now", sku_id: s.sku_id, value: Math.min(30000, Math.round(daily * 28)), reason: `${r.date} 노출(${r.kind}). 지금 내면 ${arrive}일째 입고로 노출 뒤 수요에 닿음. 평소 하루 ${Math.round(daily)}장의 28일치` });
+      }
     }
   }
 
