@@ -208,7 +208,7 @@ export function handle({ round, state, skus, base, tables, inbox, fresh, memory,
       const arrive = day + 7 + (s.factory_leadtime_days ?? 0);
       if (daily > 0 && arrive <= expDay + 14 && arrive + 30 <= seasonDays) {
         done.add(r.sku_id);
-        actions.push({ type: "reorder_now", sku_id: s.sku_id, value: Math.min(30000, Math.round(daily * 42)), reason: `${r.date} 노출(${r.kind}). 지금 내면 ${arrive}일째 입고로 노출 뒤 수요에 닿음. 평소 하루 ${Math.round(daily)}장의 42일치` });
+        actions.push({ type: "reorder_now", sku_id: s.sku_id, value: Math.min(30000, Math.round(daily * 56)), reason: `${r.date} 노출(${r.kind}). 지금 내면 ${arrive}일째 입고로 노출 뒤 수요에 닿음. 평소 하루 ${Math.round(daily)}장의 56일치` });
       }
     }
   }
