@@ -157,9 +157,65 @@ export function handle({ round, state, skus, base, tables, inbox, fresh, memory,
   const types = new Set((inbox?.forms ?? []).map((f) => f.type));
   for (const doc of fresh ?? []) for (const r of readDoc(doc, ctx)) if (!types.size || types.has(r.type)) records.push(r);
 
+  // 2. 상품별 조치. 승인 받은 것(state.actions)만
+  const allowed = new Set(state?.actions ?? []);
+  const off = new Set(String(process.env.STRATA_OFF ?? "").split(","));
+  const day = round?.day ?? 0;
+  const seasonDays = state?.season_days ?? memory?.season_days ?? 117; // 인계 후 시즌은 season_days가 없어 지난 시즌(25FW 117일) 길이를 쓴다
+  for (const s of skus ?? []) {
+    const daily = (s.sold_7d ?? 0) / 7;
+    // A1. 오늘 낸 정기 리오더도 결재 7일 + 공장 일수 + 검품·판매 14일 안에 시즌이 끝나면 이 상품의 정기 리오더를 끈다
+    if (allowed.has("reorder_scale") && !off.has("A1") && s.overrides?.reorder_scale !== 0 && day + 7 + (s.factory_leadtime_days ?? 0) + 14 > seasonDays)
+      actions.push({ type: "reorder_scale", sku_id: s.sku_id, value: 0, reason: `오늘 ${day}일째 + 결재 7일 + 공장 ${s.factory_leadtime_days}일 + 검품·판매 14일이 시즌 ${seasonDays}일을 넘어 정기 리오더가 시즌 안에 팔리지 못함` });
+    // A4. 지난 7일에 품절된 날이 있고 정기 리오더가 시즌 안에 30일 이상 팔 수 있게 들어오는 상품은 정기 리오더를 1.5배로
+    else if (allowed.has("reorder_scale") && !off.has("A4") && (s.stockout_days_7d ?? 0) >= 2 && day + 7 + (s.factory_leadtime_days ?? 0) + 30 <= seasonDays && s.overrides?.reorder_scale !== 1.5)
+      actions.push({ type: "reorder_scale", sku_id: s.sku_id, value: 1.5, reason: `지난 7일 중 품절 ${s.stockout_days_7d}일, 공장 ${s.factory_leadtime_days}일이라 정기 리오더가 시즌 안에 30일 이상 팔림` });
+    // A6~A8. 재고 일수에 맞춰 광고비·기획전 조절
+    const left = Math.max(1, seasonDays - day);
+    const stock = Math.max(0, (s.on_hand ?? 0) - (s.reserved ?? 0)) + (s.in_inspection ?? 0) + (s.on_order ?? []).reduce((t, o) => t + (o.qty ?? 0), 0);
+    const cover = daily > 0 ? stock / daily : Infinity;
+    if (s.launched && daily > 0) {
+      const avail = Math.max(0, (s.on_hand ?? 0) - (s.reserved ?? 0));
+      // A6. 팔 재고가 10일치도 안 되면 기획전 할인 없이도 팔린다
+      if (false && allowed.has("promo") && !off.has("A6") && avail / daily < 10 && s.overrides?.promo !== 0) actions.push({ type: "promo", sku_id: s.sku_id, value: 0, reason: `팔 재고 ${Math.round(avail / daily)}일치라 할인 없이도 팔림` });
+      // A9. 재고는 있는데 지난 7일에 품절된 날이 있으면 사이즈가 어긋난 것: 매장 간 사이즈 재배분(상품당 1회)
+      if (allowed.has("rebalance") && !off.has("A9") && avail > daily * 14 && (s.stockout_days_7d ?? 0) > 0 && !s.overrides?.rebalanced) actions.push({ type: "rebalance", sku_id: s.sku_id, value: null, reason: `팔 재고 ${avail}장(${Math.round(avail / daily)}일치)인데 지난 7일 중 품절 ${s.stockout_days_7d}일` });
+    }
+    // A3. 팔 재고·검품 대기·미입고가 모두 0인 품절 상품은 광고비가 그대로 버려지므로 끈다. 들어올 물건이 생기면 회사 정책대로 되돌린다
+    const dead = (s.on_hand ?? 0) - (s.reserved ?? 0) <= 0 && !(s.in_inspection > 0) && !(s.on_order ?? []).length;
+    if (allowed.has("ad_budget") && !off.has("A3")) {
+      if (dead && s.overrides?.ad_budget !== 0) actions.push({ type: "ad_budget", sku_id: s.sku_id, value: 0, reason: "팔 재고·검품 대기·미입고가 모두 0인 품절 상품이라 광고비가 매출로 이어지지 않음" });
+      else if (!dead && s.overrides?.ad_budget === 0) actions.push({ type: "ad_budget", sku_id: s.sku_id, value: null, reason: "들어올 물건이 생겨 회사 정책대로 되돌림" });
+    }
+    // A2. 팔 재고가 7일치 아래인데 검품 대기가 있으면 먼저 검품
+    if (allowed.has("inspect_first") && !off.has("A2")) {
+      const thin = (s.in_inspection ?? 0) > 0 && ((s.stockout_days_7d ?? 0) > 0 || (daily > 0 && (s.on_hand ?? 0) - (s.reserved ?? 0) < daily * 14));
+      if (thin && !s.overrides?.inspect_first) actions.push({ type: "inspect_first", sku_id: s.sku_id, value: true, reason: `팔 재고 ${(s.on_hand ?? 0) - (s.reserved ?? 0)}장이 14일치(${Math.round(daily * 14)}장) 아래이고 검품 대기 ${s.in_inspection}장` });
+      else if (!thin && s.overrides?.inspect_first) actions.push({ type: "inspect_first", sku_id: s.sku_id, value: false, reason: "재고가 14일치 이상이거나 검품 대기가 없어 우선 검품을 푼다" });
+    }
+  }
+
+  // A10. 협찬 노출·판매 급증 기록이 이번 턴에 나온 상품: 노출 뒤 2주 안에 들어올 수 있으면 평소 판매 28일치만 지금 리오더(지난 시즌 노출 상품은 같은 품번 다른 색도 2주 넘게 3.5배)
+  if (allowed.has("reorder_now") && !off.has("A10")) {
+    const t0 = Date.parse(start);
+    const bySku = new Map((skus ?? []).map((s) => [s.sku_id, s]));
+    const done = new Set();
+    for (const r of records) {
+      if (r.type !== "exposure" || done.has(r.sku_id)) continue;
+      const s = bySku.get(r.sku_id); const expDay = (Date.parse(r.date) - t0) / 86400000;
+      if (!s || !s.scheduled || !Number.isFinite(expDay)) continue;
+      const daily = (s.sold_7d ?? 0) / Math.max(1, 7 - (s.stockout_days_7d ?? 0));
+      const arrive = day + 7 + (s.factory_leadtime_days ?? 0);
+      if (daily > 0 && arrive <= expDay + 14 && arrive + 30 <= seasonDays) {
+        done.add(r.sku_id);
+        actions.push({ type: "reorder_now", sku_id: s.sku_id, value: Math.min(30000, Math.round(daily * 42)), reason: `${r.date} 노출(${r.kind}). 지금 내면 ${arrive}일째 입고로 노출 뒤 수요에 닿음. 평소 하루 ${Math.round(daily)}장의 42일치` });
+      }
+    }
+  }
+
   const handoffs = []; // 형식: [{ doc_id: "D001", owner: "<직원 key>", records: [{ type: "<기록 종류>", "<아는 칸>": <값> }] }]. 담당자는 직원 목록(GET /api/chat/people)과 사내 메신저에서 찾는다
 
-  return { records, levers, actions, handoffs, memory: { ...(memory ?? {}), seen: [...seen, ...unread.map((doc) => doc.id)] } };
+  return { records, levers, actions, handoffs, memory: { ...(memory ?? {}), season_days: seasonDays, seen: [...seen, ...unread.map((doc) => doc.id)] } };
 }
 
 async function readTable(client, id, table) {
