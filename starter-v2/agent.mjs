@@ -175,12 +175,11 @@ export function handle({ round, state, skus, base, tables, inbox, fresh, memory,
     const stock = Math.max(0, (s.on_hand ?? 0) - (s.reserved ?? 0)) + (s.in_inspection ?? 0) + (s.on_order ?? []).reduce((t, o) => t + (o.qty ?? 0), 0);
     const cover = daily > 0 ? stock / daily : Infinity;
     if (s.launched && daily > 0) {
-      // A6. 남은 재고가 14일치도 안 되면 기획전 할인으로 팔 필요가 없다
-      if (allowed.has("promo") && !off.has("A6") && cover < 14 && s.overrides?.promo !== 0) actions.push({ type: "promo", sku_id: s.sku_id, value: 0, reason: `재고 ${Math.round(cover)}일치라 할인 없이도 팔림` });
-      // A7. 재고 7일치 미만이면 광고가 품절만 당긴다
-      else if (allowed.has("ad_budget") && !off.has("A7") && cover < 7 && (s.ad_daily ?? 0) > 0 && s.overrides?.ad_budget !== 0) actions.push({ type: "ad_budget", sku_id: s.sku_id, value: 0, reason: `재고 ${Math.round(cover)}일치라 광고가 품절만 앞당김` });
-      // A8. 남은 시즌의 2배 넘는 재고는 광고를 늘려도 이익이 안 나서(past 24FW −0.63억·25FW −1.06억) 광고를 절반으로 줄인다
-      if (allowed.has("ad_budget") && !off.has("A8") && cover > left * 2 && (s.ad_daily ?? 0) > 0 && !s.overrides?.ad_budget) actions.push({ type: "ad_budget", sku_id: s.sku_id, value: Math.min(3000000, Math.round(s.ad_daily * 0.5)), reason: `재고 ${Math.round(cover)}일치로 남은 시즌 ${left}일의 2배를 넘어 광고 효율이 낮음` });
+      const avail = Math.max(0, (s.on_hand ?? 0) - (s.reserved ?? 0));
+      // A6. 팔 재고가 21일치도 안 되면 기획전 할인 없이도 팔린다
+      if (allowed.has("promo") && !off.has("A6") && avail / daily < 21 && s.overrides?.promo !== 0) actions.push({ type: "promo", sku_id: s.sku_id, value: 0, reason: `팔 재고 ${Math.round(avail / daily)}일치라 할인 없이도 팔림` });
+      // A9. 재고는 있는데 지난 7일에 품절된 날이 있으면 사이즈가 어긋난 것: 매장 간 사이즈 재배분(상품당 1회)
+      if (allowed.has("rebalance") && !off.has("A9") && avail > daily * 14 && (s.stockout_days_7d ?? 0) > 0 && !s.overrides?.rebalanced) actions.push({ type: "rebalance", sku_id: s.sku_id, value: null, reason: `팔 재고 ${avail}장(${Math.round(avail / daily)}일치)인데 지난 7일 중 품절 ${s.stockout_days_7d}일` });
     }
     // A3. 팔 재고·검품 대기·미입고가 모두 0인 품절 상품은 광고비가 그대로 버려지므로 끈다. 들어올 물건이 생기면 회사 정책대로 되돌린다
     const dead = (s.on_hand ?? 0) - (s.reserved ?? 0) <= 0 && !(s.in_inspection > 0) && !(s.on_order ?? []).length;
