@@ -187,7 +187,7 @@ export function handle({ round, state, skus, base, tables, inbox, fresh, memory,
       if (dead && s.overrides?.ad_budget !== 0) actions.push({ type: "ad_budget", sku_id: s.sku_id, value: 0, reason: "팔 재고·검품 대기·미입고가 모두 0인 품절 상품이라 광고비가 매출로 이어지지 않음" });
       else if (!dead && s.overrides?.ad_budget === 0) actions.push({ type: "ad_budget", sku_id: s.sku_id, value: null, reason: "들어올 물건이 생겨 회사 정책대로 되돌림" });
     }
-    // A2. 팔 재고가 7일치 아래인데 검품 대기가 있으면 먼저 검품
+    // A2. 검품 대기가 있는데 지난 7일에 품절이 있었거나 팔 재고가 14일치 아래면 먼저 검품
     if (allowed.has("inspect_first") && !off.has("A2")) {
       const thin = (s.in_inspection ?? 0) > 0 && ((s.stockout_days_7d ?? 0) > 0 || (daily > 0 && (s.on_hand ?? 0) - (s.reserved ?? 0) < daily * 14));
       if (thin && !s.overrides?.inspect_first) actions.push({ type: "inspect_first", sku_id: s.sku_id, value: true, reason: `팔 재고 ${(s.on_hand ?? 0) - (s.reserved ?? 0)}장이 14일치(${Math.round(daily * 14)}장) 아래이고 검품 대기 ${s.in_inspection}장` });
@@ -195,7 +195,7 @@ export function handle({ round, state, skus, base, tables, inbox, fresh, memory,
     }
   }
 
-  // A10. 협찬 노출·판매 급증 기록이 이번 턴에 나온 상품: 노출 뒤 2주 안에 들어올 수 있으면 평소 판매 28일치만 지금 리오더(지난 시즌 노출 상품은 같은 품번 다른 색도 2주 넘게 3.5배)
+  // A10. 협찬 노출·판매 급증 기록이 이번 턴에 나온 상품: 노출 뒤 2주 안에 들어올 수 있으면 평소 판매 56일치를 지금 리오더(past 25FW 28일치 +0.15억·42일치 +0.42억·56일치 +0.57억. 지난 시즌 노출 상품은 같은 품번 다른 색도 2주 넘게 3.5배)
   if (allowed.has("reorder_now") && !off.has("A10")) {
     const t0 = Date.parse(start);
     const bySku = new Map((skus ?? []).map((s) => [s.sku_id, s]));
